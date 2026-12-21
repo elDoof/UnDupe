@@ -163,4 +163,13 @@ final class FileNodeTests: XCTestCase {
         XCTAssertEqual(root.size, size, "a node with no parent has nothing to subtract from")
         XCTAssertNil(root.parent)
     }
+
+    func testLargeFilesUsesAllocatedSizeAndFollowsTreeChanges() throws {
+        let medium = try XCTUnwrap(root.allFiles().first { $0.name == "medium.bin" })
+        let large = try XCTUnwrap(root.allFiles().first { $0.name == "doomed.bin" })
+        XCTAssertEqual(root.largeFiles(minimumBytes: medium.size).map(\.name), ["doomed.bin", "medium.bin"])
+        large.detachFromParent()
+        XCTAssertEqual(root.largeFiles(minimumBytes: medium.size).map(\.name), ["medium.bin"])
+        XCTAssertTrue(root.largeFiles().isEmpty)
+    }
 }

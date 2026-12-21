@@ -15,16 +15,34 @@ struct JunkView: View {
     var body: some View {
         VStack(spacing: 0) {
             CleanupHeader(
-                title: "System Junk",
-                subtitle: "Caches, logs & developer leftovers — safe to clear."
+                title: "Storage Review",
+                subtitle: "Review files before moving them to the Trash."
             ) {
                 cleanup.closeModule()
             }
 
-            if cleanup.isScanningJunk && cleanup.junkCategories.isEmpty {
-                CleanupLoadingState(label: "Measuring junk…")
+            HStack {
+                Text("Downloads · installers, archives and files of 100 MB or more")
+                    .font(.callout)
+                Spacer()
+                Button(cleanup.reviewingDownloads ? "Rescan" : "Scan Downloads") {
+                    selected.removeAll()
+                    cleanup.loadJunk(includeDownloads: true)
+                }
+                .disabled(cleanup.isScanningJunk || cleanup.isRemovingJunk)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 10)
+
+            if let message = cleanup.statusMessage {
+                CleanupStatusBanner(message: message) { cleanup.statusMessage = nil }
+                    .padding(.horizontal, 20)
+            }
+
+            if cleanup.isScanningJunk {
+                CleanupLoadingState(label: "Measuring files…")
             } else if cleanup.junkCategories.isEmpty {
-                CleanupEmptyState(icon: "sparkles", title: "Nothing to clear", message: "No removable caches or logs found.")
+                CleanupEmptyState(icon: "sparkles", title: "No matching items", message: "Only accessible locations are included.")
             } else {
                 content
             }
@@ -32,14 +50,14 @@ struct JunkView: View {
         .onAppear { if cleanup.junkCategories.isEmpty { cleanup.loadJunk() } }
         .onChange(of: cleanup.junkCategories) { _ in selected.removeAll() }
         .confirmationDialog(
-            "Move junk to Trash?",
+            "Move selected items to Trash?",
             isPresented: $confirmingClear,
             titleVisibility: .visible
         ) {
             Button("Move to Trash", role: .destructive) { performClear() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("\(CountFormat.string(selectedItems.count, "item")) (\(ByteFormat.string(selectedBytes))) will be moved to the Trash. Apps rebuild these as needed; you can restore them until you empty the Trash.")
+            Text("\(CountFormat.string(selectedItems.count, "item")) (\(ByteFormat.string(selectedBytes))) will be moved to the Trash. Downloads and archives may be irreplaceable. Check the Trash before emptying it to free space.")
         }
     }
 
@@ -49,9 +67,6 @@ struct JunkView: View {
             Divider().overlay(Theme.hairline)
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    if let message = cleanup.statusMessage {
-                        CleanupStatusBanner(message: message) { cleanup.statusMessage = nil }
-                    }
                     ForEach(cleanup.junkCategories) { category in
                         categorySection(category)
                     }
@@ -68,7 +83,7 @@ struct JunkView: View {
     private var actionBar: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("\(ByteFormat.string(totalBytes)) of junk found")
+                Text("\(ByteFormat.string(totalBytes)) to review")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Theme.primaryText)
                 Text("Select what to clear — it all goes to the Trash, so you can put it back.")
@@ -86,7 +101,7 @@ struct JunkView: View {
             }
             .buttonStyle(.borderedProminent)
             .tint(Theme.danger)
-            .disabled(selectedItems.isEmpty)
+            .disabled(selectedItems.isEmpty || cleanup.isRemovingJunk)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
@@ -97,13 +112,15 @@ struct JunkView: View {
     private func categorySection(_ category: JunkCategory) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Button { toggleCategory(category) } label: {
-                    Image(systemName: categoryCheckmark(category))
-                        .font(.system(size: 15))
-                        .foregroundStyle(allSelected(category) ? Theme.accent : Theme.tertiaryText)
+                if category.isAutoCleanable {
+                    Button { toggleCategory(category) } label: {
+                        Image(systemName: categoryCheckmark(category))
+                            .font(.system(size: 15))
+                            .foregroundStyle(allSelected(category) ? Theme.accent : Theme.tertiaryText)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(allSelected(category) ? "Deselect all in \(category.name)" : "Select all in \(category.name)")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(allSelected(category) ? "Deselect all in \(category.name)" : "Select all in \(category.name)")
                 Text(category.name)
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Theme.primaryText)
@@ -118,7 +135,7 @@ struct JunkView: View {
                   systemImage: category.isAutoCleanable ? "info.circle" : "exclamationmark.triangle.fill")
                 .font(.system(size: 11))
                 .foregroundStyle(category.isAutoCleanable ? Theme.tertiaryText : Theme.danger)
-            VStack(spacing: 6) {
+            LazyVStack(spacing: 6) {
                 ForEach(category.items) { item in
                     itemRow(item)
                 }

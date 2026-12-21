@@ -116,13 +116,17 @@ public enum ProtectedPaths {
     /// etc.). Deleting individual files inside a bundle corrupts the bundle, so we
     /// refuse. The user can still remove the whole bundle in Finder.
     private static let bundleMarkers: [String] = [
-        ".app/", ".framework/", ".bundle/", ".xpc/", ".kext/", ".appex/",
+        ".app/", ".framework/", ".bundle/", ".xpc/", ".kext/", ".appex/", ".xcarchive/", ".sparsebundle/", ".pvm/", ".vmwarevm/",
     ]
 
     /// Returns true when the path is safe to send to the Trash.
     public static func isDeletable(_ path: String) -> Bool {
+        guard path.hasPrefix("/"), !path.contains("\0") else { return false }
         let normalized = canonical(path)
-
+        let components = normalized.split(separator: "/")
+        if components.contains(where: { $0 == ".trash" || $0 == ".trashes" ||
+            $0.hasSuffix(".photoslibrary") || $0.hasSuffix(".photolibrary") ||
+            $0.hasSuffix(".musiclibrary") || $0.hasSuffix(".fcpbundle") }) { return false }
         if protectedExactPaths.contains(normalized) { return false }
         if scratchRoots.contains(normalized) { return false }
         if isContainerRootChild(normalized) { return false }
@@ -141,9 +145,26 @@ public enum ProtectedPaths {
         // Refuse the user's home root itself, and the Library containers in it.
         let home = canonical(NSHomeDirectory())
         if normalized == home { return false }
+        for folder in ["desktop", "documents", "downloads", "pictures", "music", "movies", "public", "applications"]
+            where normalized == home + "/" + folder { return false }
+        for folder in [".ssh", ".gnupg", "library/cloudstorage", "library/mobile documents", "library/keychains", "library/mail", "library/messages",
+                       "library/application support/mobilesync"] where isAtOrBeneath(normalized, home + "/" + folder) {
+            return false
+        }
         if isUserLibraryContainer(normalized, home: home) { return false }
 
         return true
+    }
+
+    private static let managedDirectories: Set<Substring> = [
+        "library", ".git", ".svn", ".hg", ".build", "node_modules", ".venv", "backups.backupdb"
+    ]
+
+    /// Application data, dependency trees and source-control internals
+    /// often require identical files in specific locations.
+    static func isDuplicateCandidate(_ path: String) -> Bool {
+        guard isDeletable(path) else { return false }
+        return !path.lowercased().split(separator: "/").contains { managedDirectories.contains($0) }
     }
 
     /// Human-readable reason a path was refused, for surfacing in the UI.
@@ -170,7 +191,8 @@ public enum ProtectedPaths {
         // Refuse a bundle nested inside another bundle (e.g. a helper app under
         // .../Contents/...). Only top-level application bundles qualify.
         let container = (normalized as NSString).deletingLastPathComponent
-        for marker in bundleMarkers where container.contains(marker) {
+        guard ["/applications", "/applications/utilities", canonical(NSHomeDirectory()) + "/applications"].contains(container) else { return false }
+        for marker in bundleMarkers where normalized.contains(marker) {
             return false
         }
 
@@ -181,7 +203,7 @@ public enum ProtectedPaths {
         }
 
         // Never UnDupe itself.
-        if normalized.hasSuffix("/undupe.app") { return false }
+        if bundleID?.lowercased() == "com.saschanowlin.undupe" || normalized.hasSuffix("/undupe.app") { return false }
 
         return true
     }

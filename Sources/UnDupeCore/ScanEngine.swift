@@ -176,7 +176,7 @@ public final class ScanEngine {
         DispatchQueue.concurrentPerform(iterations: topDirs.count) { index in
             if self.isCancelled { return }
             let entry = topDirs[index]
-            let node = self.buildSubtree(path: self.join(rootPath, entry.name), name: entry.name)
+            let node = self.buildSubtree(path: self.join(rootPath, entry.name), name: entry.name, inode: entry.fileID)
             resultsLock.lock(); dirNodes.append(node); resultsLock.unlock()
         }
 
@@ -205,8 +205,8 @@ public final class ScanEngine {
 
     // MARK: - Recursive subtree walk (single-threaded per subtree)
 
-    private func buildSubtree(path: String, name: String) -> FileNode {
-        let node = FileNode(name: name, path: path, isDirectory: true, size: 0)
+    private func buildSubtree(path: String, name: String, inode: UInt64) -> FileNode {
+        let node = FileNode(name: name, path: path, isDirectory: true, size: 0, inode: inode, deviceID: rootDeviceID)
         if isCancelled { return node }
 
         let entries = readEntries(at: path)
@@ -225,7 +225,7 @@ public final class ScanEngine {
                 if ScanExclusions.shouldTreatAsOpaque(path: childPath, entry: entry, foreignMounts: foreignMounts) {
                     child = FileNode(name: entry.name, path: childPath, isDirectory: true, size: 0)
                 } else {
-                    child = buildSubtree(path: childPath, name: entry.name)
+                    child = buildSubtree(path: childPath, name: entry.name, inode: entry.fileID)
                 }
                 child.parent = node
                 children.append(child)

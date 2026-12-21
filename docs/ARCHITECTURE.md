@@ -101,12 +101,12 @@ Progress counts every candidate exactly once, when its fate is settled. Most are
 settled at the prefix stage and never reach the full hash, so counting only the
 survivors would leave the bar well short of its total.
 
-The rules for *which* copies get trashed live in `DuplicateSelection`, in the
-engine rather than in the view that draws the checkboxes, so every route to the
-Trash is held to them. The default keeps the copy with the shortest path. Before
-a batch trash, each set is checked against the disk: the list is a snapshot from
-when the search ran, and if the copy a set was going to keep has since vanished,
-the set is left alone rather than losing what is now its last copy.
+The default selection keeps the shortest path in each set. Both duplicate
+actions use `DuplicateSelection.trashVerified`. For each set it reads the
+keeper and selected files again, compares SHA-256 and verifies filesystem
+identity, size and change time before moving files. A failed verification
+skips the set. These checks reduce the risk of stale results. They cannot
+prevent a concurrent writer from changing a file between a check and a move.
 
 ## Deleting safely
 
@@ -140,23 +140,18 @@ then resolve to a direct child of the `~/Library` folder it was built for. Group
 containers match on the whole identifier, never a substring. An app that is
 running is not offered for uninstall until it is quit.
 
-There are exactly two deliberate carve-outs, and both are narrow:
+**Whole-app uninstall.** The app must be a top-level bundle in a supported
+Applications directory. Apple identifiers and UnDupe are excluded. Support
+data is opt-in and is skipped if the bundle move fails.
 
-**Whole-app uninstall.** `ProtectedPaths.isUninstallableApp` lets a complete
-third-party `.app` reach the Trash even though `/Applications` and `.app` bundles
-are otherwise refused. It requires the path to *be* an `.app`, not be nested
-inside another bundle, not live under `/System`, not carry a `com.apple.*`
-identifier, and never be UnDupe itself. Leftover files are not covered — they
-live under `~/Library` and pass the normal guard.
+**Storage Review.** `FileSnapshot` uses `lstat` to reject symlinks, dataless
+placeholders and changed selections. It checks each component below the home
+directory for redirected cleanup paths. Directory snapshots cover the directory
+entry, not the contents of every descendant. Automatic Cleanup offers only
+caches, logs and selected developer folders. Downloads and archived builds
+require individual review. All these operations use the Trash.
 
-**Permanent deletion.** `SafeDelete.deletePermanently` skips the Trash. It is
-reachable only from the Automatic Cleanup sheet's opt-in switch, is confined to
-the allowlisted regenerable caches and logs, is default-off, and still runs the
-`ProtectedPaths` guard. Each junk category carries `isAutoCleanable`; Xcode
-Archives are listed for review but are not regenerable, so they are excluded
-from Automatic Cleanup entirely and can only go to the Trash.
-
-Deletion is also **undoable for one step**. `TrashResult` records where an item
+Disk scan results support **one step of undo**. `TrashResult` records where an item
 landed in the Trash (`trashItem(at:resultingItemURL:)`), `SafeDelete.putBack`
 moves it home, and `FileNode.reattach(to:)` is the exact inverse of
 `detachFromParent()` so the map's totals return to what they were. The undo is

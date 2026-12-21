@@ -13,8 +13,8 @@ struct AppUninstallerView: View {
     @State private var selected: Set<String> = []
     /// Apps whose leftover list is expanded, keyed by bundle path.
     @State private var expanded: Set<String> = []
-    /// Leftover paths the user chose to **keep** (everything else is removed).
-    @State private var keptLeftovers: Set<String> = []
+    /// Support data is kept unless explicitly selected.
+    @State private var chosenLeftovers: Set<String> = []
     @State private var confirmingUninstall = false
     /// Bundle paths of apps that are running right now. Those can't be selected:
     /// trashing a bundle out from under a live process leaves it half-working
@@ -45,7 +45,7 @@ struct AppUninstallerView: View {
         .onChange(of: cleanup.installedApps) { _ in
             selected.removeAll()
             expanded.removeAll()
-            keptLeftovers.removeAll()
+            chosenLeftovers.removeAll()
             refreshRunningApps()
         }
         // An app quit (or launched) while this list is open changes what can be
@@ -107,7 +107,7 @@ struct AppUninstallerView: View {
                 Text("\(uninstallableCount) of \(CountFormat.string(cleanup.installedApps.count, "app")) removable")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Theme.primaryText)
-                Text("Apple apps are locked. Everything else goes to the Trash with its leftovers.")
+                Text("Expand an app to choose support files. All are kept by default.")
                     .font(.system(size: 11))
                     .foregroundStyle(Theme.secondaryText)
             }
@@ -246,12 +246,12 @@ struct AppUninstallerView: View {
     private func leftoverList(_ app: InstalledApp) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
-                Text("INCLUDED IN UNINSTALL")
+                Text("OPTIONAL SUPPORT FILES")
                     .font(.system(size: 8, weight: .bold))
                     .tracking(0.5)
                     .foregroundStyle(Theme.tertiaryText)
                 Spacer()
-                Text("Uncheck anything you'd like to keep")
+                Text("May include personal or shared data")
                     .font(.system(size: 9))
                     .foregroundStyle(Theme.tertiaryText)
             }
@@ -267,7 +267,7 @@ struct AppUninstallerView: View {
     }
 
     private func leftoverRow(_ leftover: AppLeftover) -> some View {
-        let isRemoved = !keptLeftovers.contains(leftover.path)
+        let isRemoved = chosenLeftovers.contains(leftover.path)
         return HStack(spacing: 8) {
             Button { toggleLeftover(leftover) } label: {
                 Image(systemName: isRemoved ? "checkmark.circle.fill" : "circle")
@@ -306,11 +306,11 @@ struct AppUninstallerView: View {
     }
 
     /// Bytes that will actually be freed: each selected app's bundle plus the
-    /// leftovers the user hasn't chosen to keep.
+    /// support files explicitly selected.
     private var removedBytes: Int64 {
         selectedApps.reduce(0) { running, app in
             let leftovers = app.leftovers
-                .filter { !keptLeftovers.contains($0.path) }
+                .filter { chosenLeftovers.contains($0.path) }
                 .reduce(0) { $0 + $1.sizeBytes }
             return running + app.bundleSizeBytes + leftovers
         }
@@ -319,7 +319,7 @@ struct AppUninstallerView: View {
     /// Count of leftovers across selected apps that will actually be removed.
     private var removedLeftoverCount: Int {
         selectedApps.reduce(0) { running, app in
-            running + app.leftovers.filter { !keptLeftovers.contains($0.path) }.count
+            running + app.leftovers.filter { chosenLeftovers.contains($0.path) }.count
         }
     }
 
@@ -337,12 +337,12 @@ struct AppUninstallerView: View {
     }
 
     private func toggleLeftover(_ leftover: AppLeftover) {
-        if keptLeftovers.contains(leftover.path) { keptLeftovers.remove(leftover.path) }
-        else { keptLeftovers.insert(leftover.path) }
+        if chosenLeftovers.contains(leftover.path) { chosenLeftovers.remove(leftover.path) }
+        else { chosenLeftovers.insert(leftover.path) }
     }
 
     private func performUninstall() {
-        cleanup.uninstallApps(selectedApps, keepingLeftovers: keptLeftovers)
+        cleanup.uninstallApps(selectedApps, includingLeftovers: chosenLeftovers)
         selected.removeAll()
     }
 }

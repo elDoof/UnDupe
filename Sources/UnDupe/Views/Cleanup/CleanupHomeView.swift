@@ -66,7 +66,7 @@ struct CleanupHomeView: View {
                 if cleanup.isScanningDashboard {
                     ProgressView().controlSize(.small).tint(Theme.accent)
                 }
-                Text(cleanup.isScanningDashboard ? "Scanning your Mac…" : "Reclaimable now")
+                Text(cleanup.isScanningDashboard ? "Scanning your Mac…" : "Estimated cleanup size")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(Theme.secondaryText)
             }
@@ -77,7 +77,7 @@ struct CleanupHomeView: View {
                 .contentTransition(.numericText())
                 .animation(.easeOut(duration: 0.4), value: cleanup.reclaimableBytes)
 
-            Text("Caches, logs and developer junk that apps rebuild on demand. Nothing is removed until you choose.")
+            Text("Caches, logs and build files. Review Downloads and Xcode archives separately.")
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.secondaryText)
                 .multilineTextAlignment(.center)
@@ -91,9 +91,9 @@ struct CleanupHomeView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(Theme.accent)
-                .disabled(cleanup.autoCleanableJunkBytes == 0)
+                .disabled(cleanup.autoCleanableJunkBytes == 0 || cleanup.isRemovingJunk || cleanup.isScanningJunk)
 
-                if cleanup.junkBytes > 0 {
+                Group {
                     Button { cleanup.open(.junk) } label: {
                         Label("Review", systemImage: "list.bullet")
                             .font(.system(size: 13, weight: .semibold))

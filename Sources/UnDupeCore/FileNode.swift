@@ -24,7 +24,7 @@ public final class FileNode: Identifiable {
     /// Number of files contained at or below this node (directories excluded).
     public internal(set) var fileCount: Int
 
-    /// Filesystem object id (inode) for file nodes, 0 when unknown (directories,
+    /// Filesystem object id (inode) for file nodes, 0 when unknown (e.g.
     /// opaque/cloud leaves). Combined with `deviceID` it identifies the physical
     /// file behind a path, so the duplicate finder can tell hard links (same
     /// inode, different path) apart from true content duplicates.
@@ -58,6 +58,24 @@ public final class FileNode: Identifiable {
     public func fraction(of total: Int64) -> Double {
         guard total > 0 else { return 0 }
         return Double(size) / Double(total)
+    }
+
+    /// Folder totals bound every file beneath them. Skip small branches
+    /// without allocating an array of every file on the volume.
+    public func largeFiles(minimumBytes: Int64 = 100_000_000) -> [FileNode] {
+        var result: [FileNode] = []
+        var stack = [self]
+        while let node = stack.popLast() {
+            guard node.size >= minimumBytes else { continue }
+            if node.isDirectory {
+                for child in node.children where child.size >= minimumBytes {
+                    stack.append(child)
+                }
+            } else {
+                result.append(node)
+            }
+        }
+        return result.sorted { $0.size == $1.size ? $0.path < $1.path : $0.size > $1.size }
     }
 
     /// Depth-first collection of every file (non-directory) leaf beneath this node.

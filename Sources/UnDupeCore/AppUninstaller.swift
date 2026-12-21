@@ -8,6 +8,7 @@ public struct AppLeftover: Identifiable, Hashable, Sendable {
     public let category: String
     public let path: String
     public let sizeBytes: Int64
+    let snapshot: FileSnapshot
 }
 
 /// An application discovered in a user-facing Applications folder, with the
@@ -23,6 +24,7 @@ public struct InstalledApp: Identifiable, Hashable, Sendable {
     public let version: String?
     public let owner: ItemOwner
     public let bundleSizeBytes: Int64
+    let snapshot: FileSnapshot?
     public let leftovers: [AppLeftover]
 
     public var leftoverBytes: Int64 { leftovers.reduce(0) { $0 + $1.sizeBytes } }
@@ -32,7 +34,7 @@ public struct InstalledApp: Identifiable, Hashable, Sendable {
     /// everything else is gated by the `.app` carve-out (which also refuses
     /// `com.apple.*` ids and UnDupe itself as a backstop).
     public var canUninstall: Bool {
-        owner != .apple && ProtectedPaths.isUninstallableApp(bundlePath, bundleID: bundleID)
+        snapshot?.directory == true && owner != .apple && ProtectedPaths.isUninstallableApp(bundlePath, bundleID: bundleID)
     }
 }
 
@@ -87,6 +89,7 @@ public enum AppUninstaller {
             let entries = (try? fm.contentsOfDirectory(atPath: dir)) ?? []
             for entry in entries where entry.hasSuffix(".app") {
                 let full = "\(dir)/\(entry)"
+                guard FileSnapshot(full)?.directory == true else { continue }
                 if seen.insert(full).inserted { paths.append(full) }
             }
         }
@@ -123,6 +126,7 @@ public enum AppUninstaller {
             version: version,
             owner: owner,
             bundleSizeBytes: bundleSize,
+            snapshot: FileSnapshot(bundlePath),
             leftovers: leftovers
         )
     }
@@ -194,19 +198,18 @@ public enum AppUninstaller {
         // The direct-child check is a second line of defence behind
         // `isSafePathToken`: whatever the name was, the resolved path must still
         // sit immediately inside the folder it was built for.
-        let fm = FileManager.default
         var seen = Set<String>()
-        let existing: [(category: String, path: String)] = candidates.compactMap { candidate in
+        let existing: [(category: String, path: String, snapshot: FileSnapshot)] = candidates.compactMap { candidate in
             let path = candidate.path(home: home)
             guard seen.insert(path).inserted else { return nil }
             guard isDirectChild(path, of: "\(home)/Library/\(candidate.folder)") else { return nil }
-            guard fm.fileExists(atPath: path), ProtectedPaths.isDeletable(path) else { return nil }
-            return (candidate.category, path)
+            guard let snapshot = FileSnapshot.underHome(path, home: home), ProtectedPaths.isDeletable(path) else { return nil }
+            return (candidate.category, path, snapshot)
         }
 
         let sizes = FileSizing.parallelSizes(existing.map(\.path))
         return existing
-            .map { AppLeftover(category: $0.category, path: $0.path, sizeBytes: sizes[$0.path] ?? 0) }
+            .map { AppLeftover(category: $0.category, path: $0.path, sizeBytes: sizes[$0.path] ?? 0, snapshot: $0.snapshot) }
             .sorted { $0.sizeBytes > $1.sizeBytes }
     }
 
@@ -233,7 +236,9 @@ public enum AppUninstaller {
 
     private static func groupContainers(matching bundleID: String, home: String) -> [LeftoverCandidate] {
         let folder = "Group Containers"
-        let entries = (try? FileManager.default.contentsOfDirectory(atPath: "\(home)/Library/\(folder)")) ?? []
+        let dir = "\(home)/Library/\(folder)"
+        guard FileSnapshot.underHome(dir, home: home)?.directory == true else { return [] }
+        let entries = (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []
         return entries
             .filter { isGroupContainer($0, for: bundleID) }
             .map { LeftoverCandidate(category: "Group Containers", folder: folder, name: $0) }
@@ -248,6 +253,13 @@ public enum AppUninstaller {
     /// Recoverable until the Trash is emptied.
     public static func uninstall(_ app: InstalledApp, includingLeftovers leftoverPaths: Set<String>) -> [TrashResult] {
         let chosen = app.leftovers.filter { leftoverPaths.contains($0.path) }
+        guard app.canUninstall, FileSnapshot(app.bundlePath) == app.snapshot,
+              chosen.allSatisfy({ FileSnapshot.underHome($0.path, home: NSHomeDirectory()) == $0.snapshot }) else {
+            return ([app.bundlePath] + chosen.map(\.path)).map {
+                TrashResult(path: $0, success: false, reclaimedBytes: 0,
+                            error: "App or selected data changed. Review again before uninstalling.")
+            }
+        }
         return SafeDelete.uninstallApp(
             bundlePath: app.bundlePath,
             bundleID: app.bundleID,
@@ -256,8 +268,8 @@ public enum AppUninstaller {
         )
     }
 
-    /// Convenience: uninstalls an app with *all* of its detected leftovers.
+    /// Convenience: uninstalls an app without any support files.
     public static func uninstall(_ app: InstalledApp) -> [TrashResult] {
-        uninstall(app, includingLeftovers: Set(app.leftovers.map(\.path)))
+        uninstall(app, includingLeftovers: [])
     }
 }

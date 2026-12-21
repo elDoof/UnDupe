@@ -146,16 +146,11 @@ final class SafeDeleteTests: XCTestCase {
         XCTAssertNotNil(restored[0].error)
     }
 
-    func testPermanentDeletionRecordsNoTrashLocation() throws {
-        let file = try makeFile(named: "gone-for-good.txt")
-
-        let results = SafeDelete.deletePermanently(
-            [SafeDelete.TrashTarget(path: file.path, size: 6)]
-        )
-
-        XCTAssertTrue(results[0].success)
-        XCTAssertNil(results[0].trashedURL,
-                     "a permanent delete is irreversible, so it must not look undoable")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    func testFailedUninstallLeavesSupportDataAlone() throws {
+        let file = try makeFile(named: "settings.txt")
+        let results = SafeDelete.uninstallApp(bundlePath: "/Applications/UnDupe.app", bundleID: nil,
+            bundleSize: 0, leftovers: [.init(path: file.path, size: 6)])
+        XCTAssertEqual(results.map(\.success), [false, false])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
     }
 }

@@ -10,20 +10,41 @@ the duplicates.
 - **Disk map** — every folder and file is a rectangle sized by its share of the
   disk. Click to zoom in, ⌘↑ to go back up. A radial sunburst view is one click
   away in the toolbar.
-- **Duplicate finder** — size → 4 KB prefix hash → full SHA-256, so a file is
-  never fully hashed without a match. Hard links are collapsed, and a set always
-  keeps at least one copy.
-- **System cleanup** — startup items, extensions, caches and logs, and an app
-  uninstaller that finds an app's leftovers by bundle ID rather than guessing.
-- **Safe by default** — deletions go to the Trash through a single guard that
-  refuses system paths, whole volumes and app internals, and ⌘Z puts the last
-  one back. Before trashing duplicates it re-checks that the copy being kept is
-  still on disk.
+- **Large Files** — see files using at least 100 MB on disk in the current
+  folder and its subfolders. Filter by path, preview with Quick Look or reveal
+  in Finder. Files are sorted largest first.
+- **Duplicate finder** — groups candidates by allocated size, prefix hash and
+  full SHA-256. It collapses hard links and rechecks both sides before moving
+  duplicates to the Trash. It skips Library folders and common dependency
+  and version-control directories.
+- **Storage Review** — choose caches, logs and developer files. Use **Scan
+  Downloads** to list installers, archives and files of at least 100 MB at
+  the top level of Downloads. Downloads and individual Xcode archives always
+  require manual selection.
+- **App Uninstaller** — keeps support data by default. Expand an app to review
+  possible matches, which can include personal files or shared data.
+- **Trash and recovery** — cleanup always uses the Trash. In disk scan results,
+  ⌘Z restores the last move. For other actions, review the Trash in Finder.
+  Space estimates describe selected items. Space is only released after
+  emptying the Trash, and shared blocks can reduce the amount recovered.
 - **Fast** — directory metadata is read in bulk via `getattrlistbulk(2)` instead
   of a `stat()` per file: about 37,000 files in 0.3 seconds.
 
 Right-click anything — in the map, the inspector or the duplicate list — to
 open, Quick Look, reveal in Finder, copy the path, or trash it.
+
+## A first cleanup pass
+
+1. Scan Home, open **Large Files** and filter by a filename or folder. Start
+   with downloads and videos you recognize. Use **Duplicates** to review
+   repeated files and check which path will be kept.
+2. In **System Cleanup**, choose **Review** and then **Scan Downloads**.
+   Keep archives you need for recovery, distribution or debugging.
+3. Quit active apps and finish builds before **Automatic Cleanup**. Check the
+   selected categories. Caches may need to download again and logs may help
+   diagnose a problem.
+4. Check that your files and apps work before emptying the Trash. Emptying
+   the Trash also removes unrelated items already there.
 
 ## Install
 

@@ -44,6 +44,40 @@ final class DuplicateFinderTests: XCTestCase {
         return groups.map { $0.files.map(\.name).sorted() }.sorted { $0[0] < $1[0] }
     }
 
+    func testChangedCopyAbortsWholeSetEvenWhenLengthMatches() throws {
+        let payload = Data(repeating: 7, count: 8192)
+        for name in ["one", "two", "three"] { try write(name, payload) }
+        let groups = DuplicateFinder().find(in: [try scan()], minSize: 1) { _ in }
+        let group = try XCTUnwrap(groups.first)
+        let marked = Set(group.files.dropFirst().map(\.id))
+        for file in [group.files[0], group.files[2]] {
+            try write(file.name, Data(repeating: 8, count: payload.count))
+            let outcome = DuplicateSelection.trashVerified(groups, marked: marked)
+            XCTAssertEqual(outcome.skipped, 1)
+            XCTAssertTrue(outcome.results.isEmpty)
+            XCTAssertTrue(group.files.allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
+            try write(file.name, payload)
+        }
+    }
+
+    func testManagedCopiesAreNotSuggestedForRemoval() throws {
+        for name in ["personal.bin", "Library/Containers/app/data", ".git/objects/blob", "node_modules/pkg/data"] {
+            try write(name, Data(repeating: 7, count: 8192))
+        }
+        XCTAssertTrue(try duplicateNames().isEmpty)
+    }
+
+    func testVerifiedTrashAndRestore() throws {
+        let payload = Data(repeating: 7, count: 8192)
+        for name in ["one", "two"] { try write(name, payload) }
+        let groups = DuplicateFinder().find(in: [try scan()], minSize: 1) { _ in }
+        let group = try XCTUnwrap(groups.first)
+        let outcome = DuplicateSelection.trashVerified(groups, marked: [group.files[1].id])
+        defer { _ = SafeDelete.putBack(outcome.results) }
+        XCTAssertEqual(outcome.results.map(\.success), [true])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: group.files[0].path))
+    }
+
     // MARK: - Matching
 
     func testGroupsFilesWithIdenticalContents() throws {

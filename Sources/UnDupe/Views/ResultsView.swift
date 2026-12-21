@@ -16,7 +16,7 @@ struct ResultsView: View {
     /// relaunches — it's a taste preference, not per-scan state.
     @AppStorage("mapStyle") private var mapStyle: MapStyle = .treemap
 
-    enum Tab: String, CaseIterable { case map = "Map", duplicates = "Duplicates" }
+    enum Tab: String, CaseIterable { case map = "Map", large = "Large Files", duplicates = "Duplicates" }
 
     /// The two ways of drawing the same tree. `TreemapView` and `SunburstView`
     /// take an identical binding surface, so switching is a pure view swap.
@@ -45,11 +45,25 @@ struct ResultsView: View {
                 Divider().overlay(Theme.hairline)
                 if tab == .map {
                     mapLayout(root: root)
+                } else if tab == .large {
+                    LargeFilesView(folder: focusNode ?? root) { pendingTrash = $0 }
                 } else {
                     DuplicatesView()
                 }
             }
+            .disabled(model.isVerifyingDuplicates)
             .overlay(alignment: .bottom) { statusToast }
+            .confirmationDialog(
+                pendingTrash.map { "Move “\($0.name)” to Trash?" } ?? "",
+                isPresented: Binding(get: { pendingTrash != nil },
+                                     set: { if !$0 { pendingTrash = nil } }),
+                presenting: pendingTrash
+            ) { node in
+                Button("Move to Trash", role: .destructive) { confirmTrash(node) }
+                Button("Cancel", role: .cancel) {}
+            } message: { node in
+                Text(trashPrompt(for: node))
+            }
             .onAppear { restoreFocus(in: root) }
             // Kept on the model so a rescan — from the toolbar or the menu bar —
             // can come back to the folder being looked at.
@@ -110,7 +124,7 @@ struct ResultsView: View {
                 }
             }
             .pickerStyle(.segmented)
-            .frame(width: 240)
+            .frame(width: 340)
             .fixedSize()
             .layoutPriority(1) // keep the tab switch fully visible
             .onChange(of: tab) { newTab in
@@ -173,17 +187,6 @@ struct ResultsView: View {
             .frame(width: 320)
         }
         .focusedSceneValue(\.mapActions, mapActions(root: root))
-        .confirmationDialog(
-            pendingTrash.map { "Move “\($0.name)” to Trash?" } ?? "",
-            isPresented: Binding(get: { pendingTrash != nil },
-                                 set: { if !$0 { pendingTrash = nil } }),
-            presenting: pendingTrash
-        ) { node in
-            Button("Move to Trash", role: .destructive) { confirmTrash(node) }
-            Button("Cancel", role: .cancel) {}
-        } message: { node in
-            Text(trashPrompt(for: node))
-        }
     }
 
     /// Strip above the map: the zoom-out affordance, what the map is currently
@@ -277,7 +280,7 @@ struct ResultsView: View {
         if node.isDirectory {
             return "\(ByteFormat.string(node.size)) · \(CountFormat.string(node.fileCount, "file")). The whole folder moves to the Trash — you can restore it from there."
         }
-        return "\(ByteFormat.string(node.size)). You can restore it from the Trash."
+        return "\(node.path) (\(ByteFormat.string(node.size))). You can restore it from the Trash."
     }
 
     /// How long the status toast lingers before it auto-dismisses.

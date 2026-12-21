@@ -16,7 +16,9 @@ struct DuplicatesView: View {
 
     var body: some View {
         Group {
-            if model.isFindingDuplicates {
+            if model.isVerifyingDuplicates {
+                ProgressView("Rechecking contents and moving verified duplicates to Trash…")
+            } else if model.isFindingDuplicates {
                 findingState
             } else if !model.hasSearchedDuplicates {
                 notSearchedState
@@ -37,7 +39,7 @@ struct DuplicatesView: View {
             Button("Move to Trash", role: .destructive) { model.trashMarkedDuplicates() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("\(ByteFormat.string(markedBytes)) will be reclaimed. Every set keeps at least one copy, and you can restore anything from the Trash.")
+            Text("\(ByteFormat.string(markedBytes)) selected. UnDupe will recheck the contents and keep at least one matching copy. Review the Trash before emptying it.")
         }
     }
 
@@ -95,7 +97,7 @@ struct DuplicatesView: View {
             Text("No duplicates found")
                 .font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(Theme.primaryText)
-            Text("No two files share the same contents. \(floorNote)")
+            Text("No matches found among eligible files. \(floorNote)")
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.secondaryText)
                 .multilineTextAlignment(.center)
@@ -110,7 +112,7 @@ struct DuplicatesView: View {
     /// States the size floor wherever a result (or its absence) is reported, so
     /// "no duplicates" is never read as "no duplicates of any size".
     private var floorNote: String {
-        "Only files of \(ByteFormat.string(DuplicateFinder.defaultMinSize)) or more are compared."
+        "Only files of \(ByteFormat.string(DuplicateFinder.defaultMinSize)) or more are compared. Library folders and common developer dependencies are excluded."
     }
 
     private var resultsList: some View {

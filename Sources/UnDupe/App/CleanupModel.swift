@@ -22,7 +22,7 @@ final class CleanupModel: ObservableObject {
             switch self {
             case .startup:     return "Startup & Background"
             case .extensions:  return "Extensions"
-            case .junk:        return "System Junk"
+            case .junk:        return "Storage Review"
             case .uninstaller: return "App Uninstaller"
             }
         }
@@ -31,7 +31,7 @@ final class CleanupModel: ObservableObject {
             switch self {
             case .startup:     return "Login items and background services"
             case .extensions:  return "Browser, Finder, Spotlight & system plugins"
-            case .junk:        return "Caches, logs & developer leftovers"
+            case .junk:        return "Downloads, caches, logs & developer files"
             case .uninstaller: return "Remove apps and their leftovers"
             }
         }
@@ -289,11 +289,16 @@ final class CleanupModel: ObservableObject {
 
     // MARK: - Junk: load
 
-    func loadJunk() {
-        guard !isScanningJunk else { return }
+    @Published private(set) var isRemovingJunk = false
+    @Published private(set) var reviewingDownloads = false
+
+    func loadJunk(includeDownloads: Bool = false) {
+        guard !isScanningJunk, !isRemovingJunk else { return }
+        if includeDownloads { reviewingDownloads = true }
+        let downloads = reviewingDownloads
         isScanningJunk = true
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let categories = JunkScanner.scan()
+            let categories = JunkScanner.scan(includeDownloads: downloads)
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.junkCategories = categories
@@ -309,23 +314,23 @@ final class CleanupModel: ObservableObject {
         autoCleanJunk(items) { _, _ in }
     }
 
-    /// Core junk-removal path: removes the items, updates `statusMessage`, rescans,
-    /// then reports `(reclaimedBytes, failedCount)` back so a caller (the Automatic
-    /// Cleanup sheet) can show its own result. Defaults to the Trash (reversible);
-    /// `permanently: true` skips the Trash — opt-in, the caller must confirm first.
-    func autoCleanJunk(_ items: [JunkItem], permanently: Bool = false, completion: @escaping (Int64, Int) -> Void) {
-        guard !items.isEmpty else { completion(0, 0); return }
+    func autoCleanJunk(_ items: [JunkItem], completion: @escaping (Int64, Int) -> Void) {
+        guard !items.isEmpty, !isRemovingJunk, !isScanningJunk else { completion(0, items.count); return }
+        isRemovingJunk = true
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let results = JunkScanner.remove(items, permanently: permanently)
+            let results = JunkScanner.remove(items)
             let succeeded = results.filter { $0.success }.count
             let reclaimed = results.reduce(0) { $0 + $1.reclaimedBytes }
             let failed = results.count - succeeded
-            let verb = permanently ? "Deleted" : "Cleared"
             DispatchQueue.main.async {
                 guard let self else { return }
-                self.statusMessage = failed == 0
-                    ? "\(verb) \(CountFormat.string(succeeded, "item")) — freed \(ByteFormat.string(reclaimed))."
-                    : "\(verb) \(succeeded) (\(ByteFormat.string(reclaimed))). \(failed) couldn't be removed."
+                self.isRemovingJunk = false
+                var message = "Moved \(CountFormat.string(succeeded, "item")) (\(ByteFormat.string(reclaimed))) to Trash."
+                if failed > 0 {
+                    message += " Skipped \(failed)."
+                    if let reason = results.first(where: { !$0.success })?.error { message += " " + reason }
+                }
+                self.statusMessage = message
                 self.loadJunk()
                 completion(reclaimed, failed)
             }
@@ -350,9 +355,8 @@ final class CleanupModel: ObservableObject {
     // MARK: - Uninstaller: actions
 
     /// Uninstalls the given apps to the Trash, then rescans. Each app's bundle is
-    /// always removed; for its leftovers, any path in `keptLeftovers` is left in
-    /// place (the user chose to keep it — e.g. preferences), everything else goes.
-    func uninstallApps(_ apps: [InstalledApp], keepingLeftovers keptLeftovers: Set<String> = []) {
+    /// removed first. Only explicitly selected support files follow it.
+    func uninstallApps(_ apps: [InstalledApp], includingLeftovers chosenLeftovers: Set<String> = []) {
         // Checked again here, at the moment of removal, not just when the list
         // was drawn: the user may have launched one of these since.
         let running = Self.runningAppBundlePaths()
@@ -367,18 +371,16 @@ final class CleanupModel: ObservableObject {
         }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let results = removable.flatMap { app -> [TrashResult] in
-                let leftoverPaths = Set(app.leftovers.map(\.path)).subtracting(keptLeftovers)
+                let leftoverPaths = Set(app.leftovers.map(\.path)).intersection(chosenLeftovers)
                 return AppUninstaller.uninstall(app, includingLeftovers: leftoverPaths)
             }
-            let succeeded = results.filter { $0.success }.count
-            let failed = results.count - succeeded
-            let reclaimed = results.reduce(0) { $0 + $1.reclaimedBytes }
+            let moved = results.filter { $0.success }
+            let failed = results.count - moved.count
+            let bytes = moved.reduce(0) { $0 + $1.reclaimedBytes }
             DispatchQueue.main.async {
                 guard let self else { return }
-                let apps = CountFormat.string(removable.count, "app")
-                var message = failed == 0
-                    ? "Uninstalled \(apps) — freed \(ByteFormat.string(reclaimed))."
-                    : "Uninstalled \(apps), \(ByteFormat.string(reclaimed)) freed. \(CountFormat.string(failed, "item")) couldn't be removed."
+                var message = "Moved \(CountFormat.string(moved.count, "item")) (\(ByteFormat.string(bytes))) to Trash."
+                if failed > 0 { message += " Skipped \(CountFormat.string(failed, "item"))." }
                 if skippedRunning > 0 {
                     message += " Skipped \(CountFormat.string(skippedRunning, "app")) still running."
                 }

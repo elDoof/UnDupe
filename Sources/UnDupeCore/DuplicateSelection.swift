@@ -59,6 +59,52 @@ public enum DuplicateSelection {
         return next
     }
 
+    /// Re-read both sides of a proposed removal. The scan's allocated size
+    /// cannot detect an in-place edit or distinguish a replaced file.
+    public static func trashVerified(
+        _ groups: [DuplicateGroup], marked: Set<UUID>
+    ) -> (files: [FileNode], results: [TrashResult], skipped: Int) {
+        var files: [FileNode] = []
+        var results: [TrashResult] = []
+        var skipped = 0
+        for group in groups {
+            let targets = group.files.filter { marked.contains($0.id) }
+            guard !targets.isEmpty else { continue }
+            guard let keeper = group.files.first(where: {
+                !marked.contains($0.id) && FileSnapshot($0.path)?.matches($0) == true
+            }), let original = FileSnapshot(keeper.path), !original.directory, original.matches(keeper),
+                let digest = DuplicateFinder.hash(path: keeper.path, maxBytes: nil) else {
+                skipped += 1
+                continue
+            }
+
+            var verified: [(FileNode, FileSnapshot)] = []
+            for target in targets {
+                guard let copy = FileSnapshot(target.path), !copy.directory, copy.matches(target),
+                      copy.size == original.size,
+                      copy.device != original.device || copy.inode != original.inode,
+                      DuplicateFinder.hash(path: target.path, maxBytes: nil) == digest else { break }
+                verified.append((target, copy))
+            }
+            guard verified.count == targets.count,
+                  verified.allSatisfy({ FileSnapshot($0.0.path) == $0.1 }),
+                  FileSnapshot(keeper.path) == original else {
+                skipped += 1
+                continue
+            }
+            for (target, copy) in verified {
+                guard FileSnapshot(keeper.path) == original, FileSnapshot(target.path) == copy else {
+                    results.append(TrashResult(path: target.path, success: false, reclaimedBytes: 0,
+                                               error: "A copy changed during cleanup. Scan again."))
+                    continue
+                }
+                files.append(target)
+                results += SafeDelete.moveToTrash([target])
+            }
+        }
+        return (files, results, skipped)
+    }
+
     /// What a batch trash will actually remove.
     public struct TrashPlan {
         /// The marked files that are safe to trash.

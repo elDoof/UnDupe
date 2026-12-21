@@ -57,6 +57,8 @@ final class AppModel: ObservableObject {
 
     // Duplicates
     @Published private(set) var duplicates: [DuplicateGroup] = []
+    @Published private(set) var isVerifyingDuplicates = false
+    private var isChangingTree = false
     @Published private(set) var isFindingDuplicates = false
     /// Whether a duplicate search has finished for the current scan. Without it
     /// "no duplicates" and "haven't looked yet" are both an empty list, and the
@@ -171,6 +173,7 @@ final class AppModel: ObservableObject {
     /// - Parameter restoringFocus: a folder to zoom back into once the results
     ///   appear, used by `rescan` so a refresh doesn't lose the user's place.
     func startScan(path: String, restoringFocus: String? = nil) {
+        guard !isChangingTree else { return }
         // Anything still running belongs to the tree we're about to discard.
         scanEngine?.cancel()
         cancelDuplicateSearch()
@@ -268,12 +271,14 @@ final class AppModel: ObservableObject {
     /// File ▸ New Scan: discards any results and shows the target chooser,
     /// wherever in the app the user currently is.
     func startNewScan() {
+        guard !isChangingTree else { return }
         reset()
         topLevel = .disk
     }
 
     /// Discards all results and returns to the start screen.
     func reset() {
+        guard !isChangingTree else { return }
         scanEngine?.cancel()
         // Dropping the reference is what makes the cancelled scan's late
         // completion a no-op rather than a second trip home.
@@ -297,6 +302,7 @@ final class AppModel: ObservableObject {
     /// Re-runs the scan on the folder currently being shown. The map is a
     /// snapshot, so this is how the user picks up changes made outside UnDupe.
     func rescan() {
+        guard !isChangingTree else { return }
         guard isShowingResults, let root = selectedRoot else { return }
         startScan(path: root.path, restoringFocus: focusedPath)
     }
@@ -310,6 +316,7 @@ final class AppModel: ObservableObject {
     // MARK: - Duplicates
 
     func findDuplicates() {
+        guard !isChangingTree else { return }
         guard !roots.isEmpty, !isFindingDuplicates else { return }
         let finder = DuplicateFinder()
         dupFinder = finder
@@ -364,53 +371,36 @@ final class AppModel: ObservableObject {
 
     /// Moves the given files to the Trash and updates the map + duplicate list.
     func trash(_ files: [FileNode]) {
+        guard !isChangingTree else { return }
+        isChangingTree = true
+        cancelDuplicateSearch()
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let results = SafeDelete.moveToTrash(files)
             DispatchQueue.main.async {
+                self?.isChangingTree = false
                 self?.applyTrashResults(results, files: files)
             }
         }
     }
 
-    /// Trashes every marked duplicate, set by set.
-    ///
-    /// The list is a snapshot from when the search ran, so each set is checked
-    /// against the disk first: if the copy it was going to keep is gone, the
-    /// set is left alone rather than losing its last copy.
     func trashMarkedDuplicates() {
-        let groups = duplicates
-        let marked = markedDuplicateIDs
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let plan = DuplicateSelection.trashPlan(for: groups, marked: marked) {
-                FileManager.default.fileExists(atPath: $0)
-            }
-            let results = SafeDelete.moveToTrash(plan.files)
-            DispatchQueue.main.async {
-                self?.applyTrashResults(results, files: plan.files,
-                                        skippedSetCount: plan.skippedGroupCount)
-            }
-        }
+        verifyAndTrash(duplicates, marked: markedDuplicateIDs)
     }
 
-    /// Trashes a single duplicate (the right-click path), under the same rule
-    /// as the batch: another copy must still exist on disk.
     func trashDuplicate(_ file: FileNode, in group: DuplicateGroup) {
+        verifyAndTrash([group], marked: [file.id])
+    }
+
+    private func verifyAndTrash(_ groups: [DuplicateGroup], marked: Set<UUID>) {
+        guard !isChangingTree else { return }
+        isChangingTree = true
+        isVerifyingDuplicates = true
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let hasOtherCopy = DuplicateSelection.hasOtherCopyOnDisk(than: file, in: group) {
-                FileManager.default.fileExists(atPath: $0)
-            }
-            guard hasOtherCopy else {
-                DispatchQueue.main.async {
-                    self?.showStatus(
-                        "Kept “\(file.name)” — the other copies in its set are no longer on disk.",
-                        isWarning: true
-                    )
-                }
-                return
-            }
-            let results = SafeDelete.moveToTrash([file])
+            let outcome = DuplicateSelection.trashVerified(groups, marked: marked)
             DispatchQueue.main.async {
-                self?.applyTrashResults(results, files: [file])
+                self?.isChangingTree = false
+                self?.isVerifyingDuplicates = false
+                self?.applyTrashResults(outcome.results, files: outcome.files, skippedSetCount: outcome.skipped)
             }
         }
     }
@@ -468,7 +458,7 @@ final class AppModel: ObservableObject {
     static func trashSummary(moved: Int, reclaimed: Int64, failed: Int, skippedSets: Int) -> String {
         var parts: [String] = []
         if moved > 0 {
-            parts.append("Moved \(CountFormat.string(moved, "item")) to Trash — freed \(ByteFormat.string(reclaimed)).")
+            parts.append("Moved \(CountFormat.string(moved, "item")) to Trash · \(ByteFormat.string(reclaimed)).")
         } else {
             parts.append("Nothing was moved to the Trash.")
         }
@@ -476,7 +466,7 @@ final class AppModel: ObservableObject {
             parts.append("\(CountFormat.string(failed, "item")) couldn't be removed (protected or in use).")
         }
         if skippedSets > 0 {
-            parts.append("Left \(CountFormat.string(skippedSets, "set")) alone: the copy to keep is no longer on disk.")
+            parts.append("Left \(CountFormat.string(skippedSets, "set")) alone: couldn’t verify matching copies. Scan again.")
         }
         return parts.joined(separator: " ")
     }
@@ -492,7 +482,9 @@ final class AppModel: ObservableObject {
     /// Puts the most recent trash back: the files return to disk and the tree
     /// returns to the totals it showed beforehand.
     func undoLastTrash() {
-        guard let undo = lastTrash else { return }
+        guard !isChangingTree, let undo = lastTrash else { return }
+        isChangingTree = true
+        cancelDuplicateSearch()
         // Taken immediately so a double-click on Undo can't run the restore twice.
         lastTrash = nil
 
@@ -500,6 +492,7 @@ final class AppModel: ObservableObject {
             let restored = SafeDelete.putBack(undo.results)
             DispatchQueue.main.async {
                 guard let self else { return }
+                self.isChangingTree = false
                 self.applyUndoResults(restored, undo: undo)
             }
         }

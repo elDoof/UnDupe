@@ -266,16 +266,9 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(nothing.contains("Left 2 sets alone"), nothing)
     }
 
-    func testAutomaticCleanupNeverPromisesTheTrashAfterAPermanentDelete() {
-        let trashed = AutoCleanupSheet.doneMessage(failed: 0, permanently: false)
-        XCTAssertTrue(trashed.contains("in the Trash"), trashed)
-
-        let permanent = AutoCleanupSheet.doneMessage(failed: 0, permanently: true)
-        XCTAssertFalse(permanent.contains("in the Trash"), permanent)
-        XCTAssertTrue(permanent.contains("can't be restored"), permanent)
-
-        let partial = AutoCleanupSheet.doneMessage(failed: 1, permanently: true)
-        XCTAssertTrue(partial.hasPrefix("1 item couldn't be removed and was left in place."), partial)
-        XCTAssertFalse(partial.contains("in the Trash"), partial)
+    func testAutomaticCleanupExplainsTrashAndSkippedItems() {
+        let message = AutoCleanupSheet.doneMessage(failed: 1)
+        XCTAssertTrue(message.contains("1 item couldn't be removed"))
+        XCTAssertTrue(message.contains("in the Trash"))
     }
 }

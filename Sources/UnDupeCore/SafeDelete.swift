@@ -12,8 +12,6 @@ public struct TrashResult: Identifiable {
     /// Where the item landed inside the Trash, when it was successfully trashed.
     /// This is the whole basis of undo: without it a "Put Back" would have to
     /// guess at the Trash filename, which macOS de-duplicates on collision.
-    /// Always `nil` for a failure, and for `deletePermanently` — which really is
-    /// gone.
     public let trashedURL: URL?
 
     /// `trashedURL` defaults to `nil` so the many call sites that report a plain
@@ -48,6 +46,10 @@ public enum SafeDelete {
             guard ProtectedPaths.isDeletable(file.path) else {
                 return refusal(path: file.path)
             }
+            guard FileSnapshot(file.path)?.matches(file) == true else {
+                return TrashResult(path: file.path, success: false, reclaimedBytes: 0,
+                                   error: "Item changed or disappeared. Scan again.")
+            }
             return trash(path: file.path, size: file.size)
         }
     }
@@ -81,9 +83,7 @@ public enum SafeDelete {
     /// `moveToTrash`, and the engine half of the app's undo.
     ///
     /// Only results that actually made it to the Trash can be restored, so inputs
-    /// that failed (or that were deleted permanently, and so carry no
-    /// `trashedURL`) come back as failures rather than being silently skipped.
-    /// The Trash is the user's to manage: they may have emptied it, or something
+    /// that failed come back as failures. The Trash may have been emptied, or something
     /// may have taken the original path in the meantime. Both are reported, not
     /// forced.
     ///
@@ -185,46 +185,17 @@ public enum SafeDelete {
             ))
         }
 
-        results.append(contentsOf: moveToTrash(leftovers))
-        return results
-    }
-
-    /// **Permanently** deletes the given targets (skipping the Trash), still
-    /// refusing anything `ProtectedPaths` considers vital. This is the one path
-    /// that is *not* reversible, so it is opt-in only — surfaced solely by the
-    /// Automatic Cleanup sheet when the user explicitly asks to skip the Trash,
-    /// and confined to the same allowlisted, regenerable junk. Callers MUST
-    /// confirm intent before calling it.
-    ///
-    /// Results always carry `trashedURL: nil`: there is nothing to put back.
-    ///
-    /// - Returns: one `TrashResult` per target, in the same order.
-    public static func deletePermanently(_ targets: [TrashTarget]) -> [TrashResult] {
-        targets.map { target in
-            guard ProtectedPaths.isDeletable(target.path) else {
-                return refusal(path: target.path)
+        for item in leftovers {
+            guard results.first?.success == true,
+                  item.path.hasPrefix(NSHomeDirectory() + "/Library/"),
+                  FileSnapshot.underHome(item.path, home: NSHomeDirectory()) != nil else {
+                results.append(TrashResult(path: item.path, success: false, reclaimedBytes: 0,
+                                           error: "Skipped support data because the app or path could not be verified."))
+                continue
             }
-
-            let url = URL(fileURLWithPath: target.path)
-            do {
-                try FileManager.default.removeItem(at: url)
-                return TrashResult(
-                    path: target.path,
-                    success: true,
-                    reclaimedBytes: target.size,
-                    error: nil,
-                    trashedURL: nil
-                )
-            } catch {
-                return TrashResult(
-                    path: target.path,
-                    success: false,
-                    reclaimedBytes: 0,
-                    error: error.localizedDescription,
-                    trashedURL: nil
-                )
-            }
+            results.append(contentsOf: moveToTrash([item]))
         }
+        return results
     }
 
     // MARK: - Internal

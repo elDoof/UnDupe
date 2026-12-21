@@ -39,6 +39,14 @@ final class AppUninstallerTests: XCTestCase {
             .map(\.path))
     }
 
+    func testRedirectedSupportFolderIsNeverOffered() throws {
+        try makeFile("Documents/Vendor/personal.txt")
+        try FileManager.default.createDirectory(at: home.appendingPathComponent("Library"), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: home.appendingPathComponent("Library/Application Support"),
+                                                   withDestinationURL: home.appendingPathComponent("Documents"))
+        XCTAssertTrue(leftoverPaths(bundleID: nil, appName: "Vendor").isEmpty)
+    }
+
     // MARK: - Ordinary matching
 
     func testFindsSupportFilesKeyedOnTheBundleIdentifier() throws {

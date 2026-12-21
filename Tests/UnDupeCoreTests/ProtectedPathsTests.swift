@@ -11,6 +11,16 @@ final class ProtectedPathsTests: XCTestCase {
 
     // MARK: - Refusals
 
+    func testProtectsPersonalLibrariesAndTrash() {
+        for relative in ["Downloads", "Documents", "Pictures/Photos.photoslibrary/originals/a.jpg",
+                         ".Trash/a", ".ssh/id", "Library/Messages/Attachments/file",
+                         "Library/Application Support/MobileSync/Backup/device/file",
+                         "Library/CloudStorage/Provider/a.txt"] {
+            XCTAssertFalse(ProtectedPaths.isDeletable(home + "/" + relative), relative)
+        }
+        XCTAssertTrue(ProtectedPaths.isDeletable(home + "/Downloads/installer.pkg"))
+    }
+
     func testRefusesSystemCriticalRoots() {
         for path in ["/System", "/private", "/usr", "/bin", "/sbin",
                      "/Library", "/Applications", "/cores", "/dev", "/Volumes/Recovery"] {

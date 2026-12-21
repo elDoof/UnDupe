@@ -2,8 +2,7 @@ import XCTest
 @testable import UnDupeCore
 
 /// The junk scanner is an allowlist, and Automatic Cleanup acts on whatever it
-/// marks as safe without the user reviewing individual items — optionally
-/// skipping the Trash. These tests pin down which categories earn that trust.
+/// marks as safe without the user reviewing individual items. These tests pin down which categories earn that trust.
 ///
 /// Runs against a scratch "home" so the real `~/Library` is never read.
 final class JunkScannerTests: XCTestCase {
@@ -55,7 +54,7 @@ final class JunkScannerTests: XCTestCase {
 
         let archives = try category("Xcode Archives", in: categories)
         XCTAssertFalse(archives.isAutoCleanable)
-        XCTAssertEqual(archives.items.map(\.name), ["Archives"])
+        XCTAssertEqual(archives.items.map(\.name), ["2026-01-01 · App.xcarchive"])
 
         let developer = try category("Xcode & Developer", in: categories)
         XCTAssertTrue(developer.isAutoCleanable)
@@ -75,6 +74,35 @@ final class JunkScannerTests: XCTestCase {
             XCTAssertTrue(item.path.hasPrefix(home.path + "/Library/"),
                           "\(item.path) is outside the allowlisted Library roots")
         }
+    }
+
+    func testDownloadsAreExplicitAndNeverAutomatic() throws {
+        try makeFile("Downloads/setup.dmg")
+        try makeFile("Downloads/notes.txt")
+        try makeFile("Downloads/archive.zip/inside.txt")
+        XCTAssertTrue(JunkScanner.scan(home: home.path).isEmpty)
+        let downloads = try category("Downloads", in: JunkScanner.scan(home: home.path, includeDownloads: true))
+        XCTAssertFalse(downloads.isAutoCleanable)
+        XCTAssertEqual(downloads.items.map(\.name), ["setup.dmg"])
+    }
+
+    func testRedirectedCachesAndStaleSelectionAreRefused() throws {
+        try makeFile("Library/Caches/important")
+        let item = try XCTUnwrap(JunkScanner.scan(home: home.path).first?.items.first)
+        let caches = home.appendingPathComponent("Library/Caches")
+        let documents = home.appendingPathComponent("Documents")
+        try FileManager.default.moveItem(at: caches, to: documents)
+        try FileManager.default.createSymbolicLink(at: caches, withDestinationURL: documents)
+        XCTAssertTrue(JunkScanner.scan(home: home.path).isEmpty)
+        XCTAssertFalse(JunkScanner.remove([item], home: home.path)[0].success)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: item.path))
+    }
+
+    func testChangedDownloadIsSkipped() throws {
+        try makeFile("Downloads/setup.pkg")
+        let item = try XCTUnwrap(JunkScanner.scan(home: home.path, includeDownloads: true).first?.items.first)
+        try makeFile("Downloads/setup.pkg", bytes: 16384)
+        XCTAssertFalse(JunkScanner.remove([item], home: home.path)[0].success)
     }
 
     func testAnEmptyHomeYieldsNoCategories() {

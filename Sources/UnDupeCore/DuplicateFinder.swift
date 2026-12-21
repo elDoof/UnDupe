@@ -99,7 +99,7 @@ public final class DuplicateFinder {
         var seenHardLinks = Set<HardLinkKey>()
         for root in roots {
             for file in root.allFiles()
-            where file.size >= minSize && ProtectedPaths.isDeletable(file.path) {
+            where file.size >= minSize && ProtectedPaths.isDuplicateCandidate(file.path) {
                 guard seenPaths.insert(file.path).inserted else { continue }
                 // Keep only one representative per inode (when known); skip further
                 // hard links to the same data so they never form a fake group.
